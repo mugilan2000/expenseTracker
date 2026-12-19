@@ -2,12 +2,18 @@ import { useEffect, useState } from "react";
 import { deleteExpense, fmt, toast } from "../api/expenseTrackerAPI";
 
 const ExpenseList = ({ allTransactions, refreshData }) => {
-  const [transactions, setTransactions] = useState([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(6);
+  const [isAmountFilterOpen, setIsAmountFilterOpen] = useState(false);
+  const [transactionFilters, setTransactionFilters] = useState(null);
+  const [amountOperator, setAmountOperator] = useState("greater-than");
+  const [amountInput, setAmountInput] = useState("");
+  const [categoryInput, setCategoryInput] = useState("");
+  const [paymentInput, setPaymentInput] = useState("");
+  const [amountError, setAmountError] = useState("");
 
     const CATEGORIES = {
     Food: { emoji: "🍽", color: "#f46a6a" },
@@ -24,23 +30,93 @@ const ExpenseList = ({ allTransactions, refreshData }) => {
     Other: { emoji: "✦", color: "#9ba3b4" },
   };
   
-  const setFilterIns = (f) => {
-    setFilter(f);
-  };
+   const setFilterIns = (f) => {
+     setFilter(f);
+     setCurrentPage(1);
+   };
 
-  const applyFilter = () => {
-    const q = searchQuery.trim().toLowerCase();
+   const openAmountFilter = () => {
+     setAmountOperator(transactionFilters?.operator ?? "greater-than");
+     setAmountInput(
+       transactionFilters?.amount !== undefined
+         ? String(transactionFilters.amount)
+         : "",
+     );
+     setCategoryInput(transactionFilters?.category ?? "");
+     setPaymentInput(transactionFilters?.payment ?? "");
+     setAmountError("");
+     setIsAmountFilterOpen(true);
+   };
 
-    const list = allTransactions.filter((t) => {
-      if (filter.toLowerCase() === "expense" && t.type.toLowerCase() !== "expense") return false;
-      if (filter.toLowerCase() === "income" && t.type.toLowerCase() !== "income") return false;
-      if (q && !t.name.toLowerCase().includes(q) && !t.category.toLowerCase().includes(q)) return false;
-      return true;
-    });
+   const applyAmountFilter = (event) => {
+     event.preventDefault();
+     const hasAmount = Boolean(amountInput.trim());
+     const amount = Number(amountInput);
+     if (
+       hasAmount &&
+       (!Number.isFinite(amount) || amount < 0)
+     ) {
+       setAmountError("Enter a valid non-negative amount.");
+       return;
+     }
 
-    setTransactions(list);
-    setCurrentPage(1);
-  };
+     const nextFilters = {
+       ...(hasAmount ? { operator: amountOperator, amount } : {}),
+       ...(categoryInput ? { category: categoryInput } : {}),
+       ...(paymentInput ? { payment: paymentInput } : {}),
+     };
+     setTransactionFilters(
+       Object.keys(nextFilters).length ? nextFilters : null,
+     );
+     setCurrentPage(1);
+     setIsAmountFilterOpen(false);
+   };
+
+   const clearAmountFilter = () => {
+     setTransactionFilters(null);
+     setAmountInput("");
+     setCategoryInput("");
+     setPaymentInput("");
+     setAmountError("");
+     setCurrentPage(1);
+   };
+
+   const categoryOptions = [
+     ...new Set(
+       allTransactions
+         .map((transaction) => transaction.category)
+         .filter((category) => typeof category === "string" && category.trim()),
+     ),
+   ].sort((left, right) => left.localeCompare(right));
+   const paymentOptions = [
+     ...new Set(
+       allTransactions
+         .map((transaction) => transaction.payment)
+         .filter((payment) => typeof payment === "string" && payment.trim()),
+     ),
+   ].sort((left, right) => left.localeCompare(right));
+   const activeFilterCount = transactionFilters
+     ? Object.keys(transactionFilters).filter((key) =>
+         ["amount", "category", "payment"].includes(key),
+       ).length
+     : 0;
+
+   const q = searchQuery.trim().toLowerCase();
+   const transactions = allTransactions.filter((t) => {
+     if (filter === "expense" && t.type.toLowerCase() !== "expense") return false;
+     if (filter === "income" && t.type.toLowerCase() !== "income") return false;
+     if (q && !t.name.toLowerCase().includes(q) && !t.category.toLowerCase().includes(q)) return false;
+     if (transactionFilters?.category && t.category !== transactionFilters.category) return false;
+     if (transactionFilters?.payment && t.payment !== transactionFilters.payment) return false;
+     if (transactionFilters?.amount !== undefined) {
+       const transactionAmount = Number(t.amount);
+       if (!Number.isFinite(transactionAmount)) return false;
+       if (transactionFilters.operator === "greater-than" && transactionAmount <= transactionFilters.amount) return false;
+       if (transactionFilters.operator === "less-than" && transactionAmount >= transactionFilters.amount) return false;
+       if (transactionFilters.operator === "equal-to" && transactionAmount !== transactionFilters.amount) return false;
+     }
+     return true;
+   });
 
    const deleteTransaction = async (id) => {
     const payload = {
@@ -67,8 +143,14 @@ const ExpenseList = ({ allTransactions, refreshData }) => {
   };
 
   useEffect(() => {
-    applyFilter();
-  }, [filter, searchQuery, allTransactions]);
+    if (!isAmountFilterOpen) return undefined;
+
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") setIsAmountFilterOpen(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isAmountFilterOpen]);
 
   const totalPages = Math.max(1, Math.ceil(transactions.length / pageSize));
   const safeCurrentPage = Math.min(currentPage, totalPages);
@@ -107,7 +189,10 @@ const ExpenseList = ({ allTransactions, refreshData }) => {
             className="min-w-[140px] flex-1 rounded-full border border-border bg-surface2 px-3.5 py-1.5 text-[13px] text-text placeholder:text-text3 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
             id="search"
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setCurrentPage(1);
+            }}
             placeholder="Search..."
           />
           <button
@@ -128,6 +213,28 @@ const ExpenseList = ({ allTransactions, refreshData }) => {
           >
             Income
           </button>
+          <button
+            className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${isAmountFilterOpen || transactionFilters ? "border-border2 bg-surface3 text-text" : "border-border bg-transparent text-text3 hover:border-border2 hover:bg-surface3 hover:text-text"}`}
+            onClick={openAmountFilter}
+          >
+            Add Filter
+          </button>
+          {transactionFilters && (
+            <button
+              className="rounded-full border border-border px-3.5 py-1.5 text-xs font-medium text-text3 transition-colors hover:border-border2 hover:bg-surface3 hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              onClick={clearAmountFilter}
+              aria-label={`Clear ${activeFilterCount} transaction filters`}
+            >
+              {[
+                transactionFilters.amount !== undefined &&
+                  `Amount ${transactionFilters.operator === "greater-than" ? ">" : transactionFilters.operator === "less-than" ? "<" : "="} ₹${fmt(transactionFilters.amount)}`,
+                transactionFilters.category,
+                transactionFilters.payment,
+              ]
+                .filter(Boolean)
+                .join(" · ")} ×
+            </button>
+          )}
         </div>
         <div className="flex max-h-[480px] flex-col gap-2 overflow-y-auto pr-1" id="expense-list">
           {transactions.length ? (
@@ -161,7 +268,7 @@ const ExpenseList = ({ allTransactions, refreshData }) => {
               </div>
             ))
           ) : (
-            <div className="p-10 text-center text-text3"><div className="mb-2.5 text-4xl">💸</div><div>No transactions yet</div></div>
+            <div className="p-10 text-center text-text3"><div className="mb-2.5 text-4xl">💸</div><div>{allTransactions.length ? "No transactions match the current filters" : "No transactions yet"}</div></div>
           )}
         </div>
         <div className="mt-3 flex flex-wrap items-center justify-end gap-2.5 overflow-x-auto">
@@ -198,6 +305,116 @@ const ExpenseList = ({ allTransactions, refreshData }) => {
           </div>
         </div>
       </div>
+      {isAmountFilterOpen && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setIsAmountFilterOpen(false)}
+        >
+          <section
+            aria-labelledby="amount-filter-title"
+            aria-modal="true"
+            className="w-full max-w-md rounded-card border border-border bg-surface p-5 shadow-xl"
+            onClick={(event) => event.stopPropagation()}
+            role="dialog"
+          >
+            <h2 className="mb-4 text-lg font-semibold text-text" id="amount-filter-title">
+              Filter transactions
+            </h2>
+            <form className="flex flex-col gap-4" onSubmit={applyAmountFilter}>
+              <label className="flex flex-col gap-1.5 text-sm text-text2" htmlFor="amount-filter-operator">
+                Comparison
+                <select
+                  className="rounded-control border border-border bg-surface2 px-3 py-2 text-sm text-text focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
+                  id="amount-filter-operator"
+                  onChange={(event) => setAmountOperator(event.target.value)}
+                  value={amountOperator}
+                >
+                  <option value="greater-than">Greater than</option>
+                  <option value="less-than">Less than</option>
+                  <option value="equal-to">Equal to</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1.5 text-sm text-text2" htmlFor="amount-filter-value">
+                Amount (₹)
+                <input
+                  aria-describedby={amountError ? "amount-filter-error" : undefined}
+                  aria-invalid={Boolean(amountError)}
+                  autoFocus
+                  className="rounded-control border border-border bg-surface2 px-3 py-2 text-sm text-text focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
+                  id="amount-filter-value"
+                  inputMode="decimal"
+                  onChange={(event) => {
+                    setAmountInput(event.target.value);
+                    setAmountError("");
+                  }}
+                  step="any"
+                  type="number"
+                  value={amountInput}
+                />
+              </label>
+              <label className="flex flex-col gap-1.5 text-sm text-text2" htmlFor="amount-filter-category">
+                Category
+                <select
+                  className="rounded-control border border-border bg-surface2 px-3 py-2 text-sm text-text focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
+                  id="amount-filter-category"
+                  onChange={(event) => setCategoryInput(event.target.value)}
+                  value={categoryInput}
+                >
+                  <option value="">All categories</option>
+                  {categoryOptions.map((category) => (
+                    <option key={category} value={category}>
+                      {category}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1.5 text-sm text-text2" htmlFor="amount-filter-payment">
+                Payment mode
+                <select
+                  className="rounded-control border border-border bg-surface2 px-3 py-2 text-sm text-text focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
+                  id="amount-filter-payment"
+                  onChange={(event) => setPaymentInput(event.target.value)}
+                  value={paymentInput}
+                >
+                  <option value="">All payment modes</option>
+                  {paymentOptions.map((payment) => (
+                    <option key={payment} value={payment}>
+                      {payment}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {amountError && (
+                <p className="text-sm text-red" id="amount-filter-error" role="alert">
+                  {amountError}
+                </p>
+              )}
+              <div className="flex justify-end gap-2">
+                <button
+                  className="mr-auto rounded-control border border-border bg-transparent px-4 py-2 text-sm text-text2 transition-colors hover:bg-surface3 hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  onClick={clearAmountFilter}
+                  type="button"
+                >
+                  Clear filters
+                </button>
+                <button
+                  className="rounded-control border border-border bg-transparent px-4 py-2 text-sm text-text2 transition-colors hover:bg-surface3 hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  onClick={() => setIsAmountFilterOpen(false)}
+                  type="button"
+                >
+                  Cancel
+                </button>
+                <button
+                  className="rounded-control bg-accent px-4 py-2 text-sm font-medium text-white transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  type="submit"
+                >
+                  Apply filter
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
     </>
   );
 };
